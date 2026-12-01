@@ -2,6 +2,7 @@
 // equips it; crafting a structure places it beside the player.
 import { RECIPES } from './config.js';
 import { addFloater, addLog, nearestStructure } from './world.js';
+import { addEvent } from './events.js';
 
 export function recipeById(id) {
   return RECIPES.find((r) => r.id === id);
@@ -38,10 +39,12 @@ export function craft(state, recipe) {
     return 'Build a campfire first — you need a flame to carry.';
   }
   for (const [item, amount] of Object.entries(recipe.needs)) p.inv[item] -= amount;
+  state.tut.crafted = true;
   if (recipe.kind === 'tool') {
     p.tools[recipe.id] = true;
     addLog(state, `${recipe.name} crafted.`);
     addFloater(state, p.x, p.y - 30, recipe.name, '#9fe8ff');
+    addEvent(state, `Crafted a ${recipe.name}.`);
   } else {
     const angle = p.facing >= 0 ? 0 : Math.PI;
     const x = Math.max(60, Math.min(2340, p.x + Math.cos(angle) * 56));
@@ -49,6 +52,7 @@ export function craft(state, recipe) {
     state.structures.push({ kind: recipe.id, x, y, lit: recipe.id === 'campfire' });
     addLog(state, `${recipe.name} built.`);
     addFloater(state, x, y - 34, recipe.name, '#ffe9a8');
+    addEvent(state, `Built a ${recipe.name}.`);
   }
   return null;
 }

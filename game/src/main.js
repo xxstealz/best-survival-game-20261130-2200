@@ -5,7 +5,7 @@
 import { CFG } from './config.js';
 const STEP = CFG.STEP;
 import { createWorld, resetWorld, addLog, nearestStructure } from './world.js';
-import { movePlayer, updateGather, eatBerry, eatMeat, drinkWater } from './player.js';
+import { movePlayer, updateGather, eatBerry, eatMeat, drinkWater, useBandage } from './player.js';
 import { applyGatherHit, updateRegrowth } from './gather.js';
 import { recipeByKey, craft, lightSignal } from './craft.js';
 import { updateStats } from './stats.js';
@@ -15,13 +15,25 @@ import { checkJobs } from './jobs.js';
 import { createAudio } from './audio.js';
 import {
   ACTION_CONFIRM, ACTION_PAUSE, ACTION_EAT, ACTION_DRINK, ACTION_EAT_MEAT,
-  ACTION_ATTACK, ACTION_MUTE, ACTION_SANDBOX, createInput,
+  ACTION_ATTACK, ACTION_MUTE, ACTION_SANDBOX, ACTION_COOK, ACTION_SHOP,
+  ACTION_TRAP, ACTION_LOADOUT, ACTION_BANDAGE, createInput,
 } from './input.js';
 import { drawHUD, drawCraftBar } from './ui.js';
-import { cameraFor, drawWorld, drawScreen, updateRain } from './render.js';
+import { cameraFor, drawWorld, drawScreen } from './render.js';
 import { stageShot } from './shots.js';
+import { cookMeat } from './cook.js';
+import { updateFishing } from './fish.js';
+import { buyShop, drawShop } from './shop.js';
+import { placeTrap, updateTraps } from './traps.js';
+import { checkHonours, honoursEarned } from './honours.js';
+import { applyLoadout, cycleLoadoutIndex } from './loadout.js';
+import { updateRabbits } from './creatures.js';
+import { updateWeather } from './weather.js';
+import { addEvent } from './events.js';
+import { spawnAmbient } from './particles.js';
+import { createMusic } from './music.js';
+import { readBest, saveBest, readBestHonours, saveBestHonours, readLoadout, saveLoadout } from './save.js';
 
-const BEST_KEY = 'emberfall-best-days';
 const MAX_FRAME = 0.25;
 
 const params = new URLSearchParams(window.location.search);
@@ -36,22 +48,10 @@ const ctx = canvas.getContext('2d');
 const status = document.getElementById('status');
 const state = createWorld(seed);
 const audio = createAudio();
-
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off: the best then lasts this visit only.
-  }
-}
+const music = createMusic();
+let loadoutIdx = readLoadout();
+state.loadoutIdx = loadoutIdx;
+state.bestHonours = readBestHonours();
 
 function runShot(name) {
   const staged = stageShot(name, state);
@@ -91,7 +91,18 @@ function runGame() {
   }
 
   function startGame(mode) {
-    resetWorld(state, Math.floor(Math.random() * 4294967296));
+    // No typed seed: replay the island already on screen (the ?seed=N
+    // island, or the one just played) instead of rolling a new one, so
+    // "?seed=N replays the same island" and retry ("same island, new
+    // luck") are true. R is the explicit randomiser (it sets pendingSeed).
+    const seed = state.pendingSeed !== ''
+      ? (Number.parseInt(state.pendingSeed, 10) >>> 0)
+      : state.seed;
+    resetWorld(state, seed);
+    input.clearQueues();
+    state.pendingSeed = '';
+    state.loadoutIdx = loadoutIdx;
+    state.bestHonours = readBestHonours();
     state.mode = mode;
     state.best = best;
     accumulator = 0;
@@ -103,12 +114,22 @@ function runGame() {
       : 'Playing. Gather wood and stone, build a campfire before night.');
   }
 
+  function saveHonours() {
+    const earned = honoursEarned(state).length;
+    if (earned > state.bestHonours) {
+      state.bestHonours = earned;
+      saveBestHonours(earned);
+    }
+  }
+
   function endGame() {
     screen = 'over';
     if (state.day > best) {
       best = state.day;
       saveBest(best);
     }
+    checkHonours(state);
+    saveHonours();
     audio.lose();
     announce(`You did not survive. ${state.overCause} on day ${state.day}.`);
   }
@@ -120,17 +141,34 @@ function runGame() {
       best = state.day;
       saveBest(best);
     }
+    checkHonours(state);
+    saveHonours();
     audio.win();
     announce(`Rescued on day ${state.day}.`);
   }
 
   function handleActions() {
     const actions = input.takeActions();
+    const typed = input.takeTyped();
     if (actions & ACTION_MUTE) {
       const muted = audio.toggleMute();
       addLog(state, muted ? 'Sound off.' : 'Sound on.');
     }
     if (screen === 'title') {
+      // Seed picker: digits build a seed, R randomises, L cycles loadout.
+      for (const k of typed) {
+        if (k >= '0' && k <= '9' && state.pendingSeed.length < 9) {
+          state.pendingSeed += k;
+        } else if (k === 'backspace') {
+          state.pendingSeed = state.pendingSeed.slice(0, -1);
+        } else if (k === 'r') {
+          state.pendingSeed = String(Math.floor(Math.random() * 1000000000));
+        } else if (k === 'l') {
+          loadoutIdx = cycleLoadoutIndex(loadoutIdx);
+          state.loadoutIdx = loadoutIdx;
+          saveLoadout(loadoutIdx);
+        }
+      }
       if (actions & ACTION_CONFIRM) startGame('campaign');
       else if (actions & ACTION_SANDBOX) startGame('sandbox');
       return;
@@ -149,9 +187,67 @@ function runGame() {
     }
     // screen === 'play'
     if (actions & ACTION_PAUSE) {
-      screen = 'paused';
-      announce('Paused.');
+      if (state.shopOpen) {
+        state.shopOpen = false;
+        announce('Shop closed.');
+      } else {
+        screen = 'paused';
+        announce('Paused.');
+      }
       return;
+    }
+    if (actions & ACTION_SHOP) {
+      state.shopOpen = !state.shopOpen;
+      announce(state.shopOpen ? 'Campfire shop — 1-4 to buy, H to close.' : 'Shop closed.');
+      return;
+    }
+    if (state.shopOpen) {
+      const digit = input.pressedDigit();
+      if (digit) {
+        const msg = buyShop(state, digit);
+        if (msg) {
+          addLog(state, msg);
+          audio.error();
+        } else {
+          audio.coin();
+        }
+      }
+      return;
+    }
+    if (actions & ACTION_COOK) {
+      const msg = cookMeat(state);
+      if (msg) {
+        addLog(state, msg);
+        audio.error();
+      } else {
+        audio.cook();
+        checkJobs(state);
+      }
+    }
+    if (actions & ACTION_TRAP) {
+      const msg = placeTrap(state);
+      if (msg) {
+        addLog(state, msg);
+        audio.error();
+      } else {
+        audio.craft();
+      }
+    }
+    if (actions & ACTION_LOADOUT) {
+      const made = applyLoadout(state);
+      if (made > 0) audio.craft();
+      else audio.error();
+      checkJobs(state);
+    }
+    if (actions & ACTION_BANDAGE) {
+      const msg = useBandage(state);
+      if (msg) {
+        addLog(state, msg);
+        audio.error();
+      } else {
+        audio.eat();
+        addLog(state, 'Bandage on — +40 health.');
+      }
     }
     if (actions & ACTION_EAT) {
       const msg = eatBerry(state);
@@ -218,24 +314,25 @@ function runGame() {
       state.day = day;
       updateRegrowth(state, day);
       addLog(state, `Day ${day} dawns.`);
+      addEvent(state, `Day ${day} dawned.`);
     }
     const phase = phaseOf(state);
     if (phase === 'night' && prevPhase !== 'night') {
       state.nightCount += 1;
       state.wolvesSpawnedTonight = 0;
       addLog(state, 'Night falls. The wolves are coming.');
+      addEvent(state, `Night ${state.nightCount} fell.`);
       audio.howl();
+    }
+    if (phase === 'dawn' && prevPhase === 'night') {
+      state.totals.nights += 1;
+      addLog(state, `You survived night ${state.totals.nights}.`);
+      addEvent(state, `Survived night ${state.totals.nights}.`);
     }
     prevPhase = phase;
 
-    // Weather: clear and rain trade places every 45-90 s.
-    state.weatherTimer -= STEP;
-    if (state.weatherTimer <= 0) {
-      state.weather = state.weather === 'rain' ? 'clear' : 'rain';
-      state.weatherTimer = 45 + state.rng.next() * 45;
-      if (state.weather === 'rain') addLog(state, 'Rain sets in — the cold bites harder.');
-    }
-    if (state.weather === 'rain') updateRain(STEP);
+    // Weather: clear and rain trade places; storms are colder.
+    updateWeather(state, STEP);
 
     // Gathering: the signal fire takes the E key first when you stand by it.
     const signal = nearestStructure(state, p.x, p.y, 'signal', 130);
@@ -256,15 +353,22 @@ function runGame() {
       const hit = updateGather(state, STEP, holding, clickNode);
       if (hit) {
         applyGatherHit(state, hit);
+        state.tut.gathered = true;
         audio.chop();
         if (hit.kind === 'spring') audio.pickup();
       }
     }
 
     updateStats(state, STEP);
+    updateTraps(state);
     updateWolves(state, STEP);
+    updateRabbits(state, STEP);
+    updateFishing(state, STEP, input.holdingFish());
     checkJobs(state);
+    checkHonours(state);
+    spawnAmbient(state, STEP);
     audio.update(STEP, phase === 'night');
+    music.update(audio, STEP, phase);
 
     // Particles and floaters.
     for (const pt of state.particles) {
@@ -304,6 +408,7 @@ function runGame() {
     if (screen === 'play' || screen === 'paused') {
       drawHUD(ctx, state, screen);
       drawCraftBar(ctx, state);
+      if (state.shopOpen) drawShop(ctx, state);
     }
     if (screen !== 'play') drawScreen(ctx, state, screen, best);
   }

@@ -3,6 +3,7 @@
 import { CFG } from './config.js';
 import { airTemp, isNight } from './daynight.js';
 import { addLog, litCampfireNear, nearestStructure } from './world.js';
+import { addEvent } from './events.js';
 
 export function nearWarmth(state) {
   const p = state.player;
@@ -35,6 +36,12 @@ export function updateStats(state, dt) {
   if (state.weather === 'rain' && !warm) {
     p.warmth = Math.max(0, p.warmth - CFG.DRAIN.warmthRain * dt);
   }
+  if (state.storm && !warm) {
+    p.warmth = Math.max(0, p.warmth - CFG.DRAIN.warmthStorm * dt);
+  }
+  if (p.upgrades.bigTorch && isNight(state)) {
+    p.warmth = Math.min(100, p.warmth + 1.2 * dt);
+  }
 
   let harm = 0;
   let cause = '';
@@ -58,5 +65,6 @@ export function updateStats(state, dt) {
   if (p.health <= 0 && !state.over) {
     state.over = true;
     state.overCause = state.overCause || 'the island';
+    addEvent(state, `Died: ${state.overCause}.`);
   }
 }

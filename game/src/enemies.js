@@ -3,6 +3,8 @@
 import { CFG } from './config.js';
 import { isNight } from './daynight.js';
 import { addFloater, addLog, litCampfireNear } from './world.js';
+import { addEvent } from './events.js';
+import { rabbitAttack } from './creatures.js';
 
 export function updateWolves(state, dt) {
   const p = state.player;
@@ -35,6 +37,7 @@ export function updateWolves(state, dt) {
             p.health = Math.max(0, p.health - CFG.WOLF.damage);
             state.overCause = 'mauled by a wolf';
             addLog(state, 'A wolf bites you! (-12 health)');
+            addEvent(state, 'Bitten by a wolf (-12 health).');
             state.shake = 0.35;
             if (p.health <= 0 && !state.over) state.over = true;
           }
@@ -72,6 +75,7 @@ function spawnWolf(state) {
   });
   state.wolvesSpawnedTonight += 1;
   addLog(state, 'A howl cuts the night — something is out there.');
+  addEvent(state, 'A wolf stalked out of the dark.');
 }
 
 // Space with a spear: a thrust in front of the player.
@@ -93,8 +97,13 @@ export function spearAttack(state) {
       addFloater(state, w.x, w.y - 26, 'Hit!', '#ffb3b3');
       if (w.hp <= 0) {
         p.inv.meat = Math.min(CFG.INVENTORY_MAX, p.inv.meat + 2);
+        p.inv.salvage = Math.min(CFG.INVENTORY_MAX, (p.inv.salvage || 0) + 1);
+        state.totals.wolvesKilled += 1;
+        state.totals.salvage += 1;
         addFloater(state, w.x, w.y - 44, '+2 Meat', '#e08a5a');
-        addLog(state, 'Wolf down — +2 meat. Press B to eat meat.');
+        addFloater(state, w.x, w.y - 62, '+1 Salvage', '#c9a86a');
+        addLog(state, 'Wolf down — +2 meat, +1 salvage. Press B to eat meat.');
+        addEvent(state, 'Killed a wolf (+2 meat, +1 salvage).');
         for (let i = 0; i < 10; i++) {
           state.particles.push({
             x: w.x, y: w.y, vx: (state.rng.next() - 0.5) * 160, vy: -40 - state.rng.next() * 80,
@@ -104,5 +113,7 @@ export function spearAttack(state) {
       }
     }
   }
+  // The same swing catches rabbits in front of the player.
+  if (rabbitAttack(state, cx, reach)) hitAny = true;
   return hitAny;
 }

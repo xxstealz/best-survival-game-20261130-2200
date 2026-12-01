@@ -42,7 +42,8 @@ export function updateGather(state, dt, holding, clickNode) {
   }
   const perHit = target.kind === 'spring'
     ? CFG.WATER_SECONDS
-    : (p.tools.axe ? CFG.AXE_CHOP_SECONDS : CFG.CHOP_SECONDS);
+    : (p.upgrades.ironAxe ? CFG.IRON_AXE_CHOP_SECONDS
+      : (p.tools.axe ? CFG.AXE_CHOP_SECONDS : CFG.CHOP_SECONDS));
   p.gather.seconds += dt;
   p.gather.progress = p.gather.seconds / perHit;
   if (p.gather.seconds >= perHit) {
@@ -55,17 +56,53 @@ export function updateGather(state, dt, holding, clickNode) {
 
 export function eatBerry(state) {
   const p = state.player;
-  if (p.inv.berry <= 0) return 'No berries — gather a bush first.';
-  p.inv.berry -= 1;
-  p.hunger = Math.min(100, p.hunger + CFG.EAT_BERRY);
-  return null;
+  if (p.inv.berry > 0) {
+    p.inv.berry -= 1;
+    p.hunger = Math.min(100, p.hunger + CFG.EAT_BERRY);
+    state.totals.berriesEaten += 1;
+    state.tut.ate = true;
+    return null;
+  }
+  if ((p.inv.apple || 0) > 0) {
+    p.inv.apple -= 1;
+    p.hunger = Math.min(100, p.hunger + CFG.EAT_APPLE);
+    state.totals.applesEaten += 1;
+    state.tut.ate = true;
+    return null;
+  }
+  return 'No berries — gather a bush first.';
 }
 
+// B eats the best food on hand first: cooked meat, then raw meat, then fish.
 export function eatMeat(state) {
   const p = state.player;
-  if (p.inv.meat <= 0) return 'No meat — the wolves carry it.';
-  p.inv.meat -= 1;
-  p.hunger = Math.min(100, p.hunger + CFG.EAT_MEAT);
+  if ((p.inv.cooked || 0) > 0) {
+    p.inv.cooked -= 1;
+    p.hunger = Math.min(100, p.hunger + CFG.EAT_COOKED);
+    state.tut.ate = true;
+    return null;
+  }
+  if (p.inv.meat > 0) {
+    p.inv.meat -= 1;
+    p.hunger = Math.min(100, p.hunger + CFG.EAT_MEAT);
+    state.tut.ate = true;
+    return null;
+  }
+  if ((p.inv.fish || 0) > 0) {
+    p.inv.fish -= 1;
+    p.hunger = Math.min(100, p.hunger + CFG.EAT_FISH);
+    state.tut.ate = true;
+    return null;
+  }
+  return 'No meat — the wolves carry it, and the springs hold fish.';
+}
+
+export function useBandage(state) {
+  const p = state.player;
+  if ((p.bandages || 0) <= 0) return 'No bandages — buy one at the campfire shop (H).';
+  if (p.health >= 100) return 'Already at full health.';
+  p.bandages -= 1;
+  p.health = Math.min(100, p.health + CFG.BANDAGE_HEAL);
   return null;
 }
 
@@ -74,5 +111,6 @@ export function drinkWater(state) {
   if (p.inv.water <= 0) return 'No water — gather at a spring (blue pond).';
   p.inv.water -= 1;
   p.thirst = Math.min(100, p.thirst + CFG.DRINK_WATER);
+  state.tut.drank = true;
   return null;
 }

@@ -59,6 +59,9 @@ export function createWorld(seed) {
   scatter(rng, 'rock', 30, 110, nodes);
   scatter(rng, 'bush', 26, 120, nodes);
   scatter(rng, 'grass', 40, 80, nodes);
+  scatter(rng, 'fruittree', 14, 130, nodes);
+  scatter(rng, 'cave', 6, 200, nodes);
+  scatter(rng, 'wreck', 3, 300, nodes);
   // Two springs: one by the pond, one in the south-east.
   nodes.push({ id: nodeId++, kind: 'spring', x: 700, y: 560, hp: Infinity, maxHp: Infinity, sway: 0 });
   nodes.push({ id: nodeId++, kind: 'spring', x: 2050, y: 1450, hp: Infinity, maxHp: Infinity, sway: 0 });
@@ -75,10 +78,14 @@ export function createWorld(seed) {
     player: {
       x: CFG.WORLD_W / 2, y: CFG.WORLD_H / 2, vx: 0, vy: 0,
       facing: 1, moving: false,
-      inv: { wood: 0, stone: 0, berry: 0, water: 0, fiber: 0, meat: 0 },
+      inv: { wood: 0, stone: 0, berry: 0, water: 0, fiber: 0, meat: 0, fish: 0, cooked: 0, apple: 0, salvage: 0 },
       tools: { axe: false, spear: false, torch: false },
+      upgrades: { ironAxe: false, bigTorch: false },
+      bandages: 0,
+      traps: 0,
       hunger: 100, thirst: 100, health: 100, warmth: 100,
       gather: null, // {nodeId, progress, seconds}
+      fishing: null, // {progress, seconds}
       attackCooldown: 0,
       swing: 0, // spear swing animation timer
       steps: 0,
@@ -86,9 +93,24 @@ export function createWorld(seed) {
     time: 0, // seconds since the run started
     day: 1,
     weather: 'clear', // clear | rain
+    storm: false,
     weatherTimer: 40 + rng.next() * 50,
     rainDrops: [],
     jobsDone: {}, // jobId -> {day, stars}
+    honours: {}, // honourId -> {day}
+    totals: { // lifetime counters the jobs and honours read
+      wood: 0, stone: 0, berriesEaten: 0, applesEaten: 0, wolvesKilled: 0,
+      fishCaught: 0, meatCooked: 0, nights: 0, rainShelterSec: 0,
+      salvage: 0, rabbitsKilled: 0,
+    },
+    events: [], // {clock, text} — the run's diary, read back on game over
+    rabbits: [],
+    traps: [], // set wolf traps {x, y}
+    shopOpen: false,
+    loadoutIdx: 0,
+    pendingSeed: '',
+    bestHonours: 0,
+    tut: { gathered: false, crafted: false, ate: false, drank: false, cooked: false, fished: false, shopped: false },
     won: false,
     over: false,
     overCause: '',

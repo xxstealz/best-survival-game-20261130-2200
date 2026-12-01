@@ -4,6 +4,9 @@ import { CFG, ITEM_NAMES, ITEM_COLORS, JOBS, RECIPES } from './config.js';
 import { clockText, phaseLabel } from './daynight.js';
 import { jobState } from './jobs.js';
 import { gatherTarget } from './player.js';
+import { drawMinimap } from './minimap.js';
+import { tutorialHint } from './tutorial.js';
+import { loadoutName } from './loadout.js';
 
 function panel(ctx, x, y, w, h, alpha) {
   ctx.save();
@@ -68,22 +71,22 @@ export function drawHUD(ctx, state, screen) {
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillText(state.weather === 'rain' ? 'Rain — fire burns low' : `Seed ${state.seed}`, W - 28, 78);
   ctx.restore();
-  // Bottom-left: inventory (wide enough for all six items).
-  const items = ['wood', 'stone', 'fiber', 'berry', 'water', 'meat'];
-  panel(ctx, 14, CFG.VIEW_H - 58, 540, 44, 0.72);
+  // Bottom-left: inventory, one compact row for all ten items.
+  const items = ['wood', 'stone', 'fiber', 'berry', 'water', 'meat', 'fish', 'cooked', 'apple', 'salvage'];
+  panel(ctx, 14, CFG.VIEW_H - 58, 740, 44, 0.72);
   ctx.save();
-  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.font = 'bold 12px system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   let ix = 26;
   for (const item of items) {
     ctx.fillStyle = ITEM_COLORS[item];
     ctx.beginPath();
-    ctx.arc(ix + 6, CFG.VIEW_H - 36, 6, 0, Math.PI * 2);
+    ctx.arc(ix + 5, CFG.VIEW_H - 36, 5, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#fff';
-    ctx.fillText(`${ITEM_NAMES[item]} ${p.inv[item] || 0}`, ix + 16, CFG.VIEW_H - 35);
-    ix += ctx.measureText(`${ITEM_NAMES[item]} ${p.inv[item] || 0}`).width + 26;
+    ctx.fillText(`${ITEM_NAMES[item]} ${p.inv[item] || 0}`, ix + 13, CFG.VIEW_H - 35);
+    ix += ctx.measureText(`${ITEM_NAMES[item]} ${p.inv[item] || 0}`).width + 18;
   }
   ctx.restore();
   // Right: jobs (campaign) or sandbox tag.
@@ -110,19 +113,22 @@ export function drawHUD(ctx, state, screen) {
     ctx.fillText('SANDBOX — free play', W - 202, 114);
     ctx.restore();
   }
-  // Tools owned, above the craft bar.
+  // Tools and gear owned, above the craft bar.
   const tools = [];
   if (p.tools.axe) tools.push('Axe');
   if (p.tools.spear) tools.push('Spear');
   if (p.tools.torch) tools.push('Torch');
-  if (tools.length > 0) {
-    ctx.save();
-    ctx.fillStyle = '#cfe8ff';
-    ctx.font = '12px system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`Tools: ${tools.join(' · ')}`, 26, CFG.VIEW_H - 130);
-    ctx.restore();
-  }
+  if (p.upgrades.ironAxe) tools.push('Iron Axe');
+  if (p.upgrades.bigTorch) tools.push('Big Torch');
+  if (p.bandages > 0) tools.push(`Bandage ×${p.bandages}`);
+  if (p.traps > 0) tools.push(`Trap ×${p.traps}`);
+  tools.push(`Loadout: ${loadoutName(state)} (L)`);
+  ctx.save();
+  ctx.fillStyle = '#cfe8ff';
+  ctx.font = '12px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(`Tools: ${tools.join(' · ')}`, 26, CFG.VIEW_H - 130);
+  ctx.restore();
   // Context hint, top-centre so it never collides with the bottom bars.
   const hint = contextHint(state);
   if (hint && screen === 'play') {
@@ -135,27 +141,31 @@ export function drawHUD(ctx, state, screen) {
     ctx.fillText(hint, W / 2, 149);
     ctx.restore();
   }
-  // Toasts, newest last, bottom-right above the jobs panel.
+  // Toasts, newest last, bottom-left above the inventory.
   ctx.save();
   ctx.font = '13px system-ui, sans-serif';
-  ctx.textAlign = 'right';
-  let ty = CFG.VIEW_H - 130;
+  ctx.textAlign = 'left';
+  let ty = CFG.VIEW_H - 70;
   for (const entry of state.log.slice(-3)) {
     const age = state.time - entry.t;
     if (age > 6) continue;
     ctx.globalAlpha = age > 4 ? Math.max(0, 1 - (age - 4) / 2) : 1;
     ctx.fillStyle = '#ffe9a8';
-    ctx.fillText(entry.text, W - 16, ty);
+    ctx.fillText(entry.text, 26, ty);
     ty -= 20;
   }
   ctx.restore();
+  // Minimap, bottom-right.
+  drawMinimap(ctx, state);
 }
 
 function contextHint(state) {
   const p = state.player;
+  const tut = tutorialHint(state);
+  if (tut) return tut;
   const target = gatherTarget(state);
   if (target) {
-    const names = { tree: 'Hold E / click to chop the tree', rock: 'Hold E / click to break the rock', bush: 'Hold E / click to pick berries', spring: 'Hold E / click to fill water', grass: 'Hold E / click to cut fibre' };
+    const names = { tree: 'Hold E / click to chop the tree', rock: 'Hold E / click to break the rock', bush: 'Hold E / click to pick berries', spring: 'Hold E / click to fill water', grass: 'Hold E / click to cut fibre', fruittree: 'Hold E / click to pick apples', cave: 'Hold E / click to mine the cave', wreck: 'Hold E / click to strip the wreck' };
     return names[target.kind] || 'Hold E to gather';
   }
   const signal = state.structures.find((s) => s.kind === 'signal' && !s.lit);
@@ -164,9 +174,11 @@ function contextHint(state) {
     if (d < 130) return 'Press E to light the signal fire';
     return 'Reach the signal fire to light it';
   }
+  if (p.inv.meat > 0 && state.structures.some((s) => s.kind === 'campfire')) return 'Press C to cook meat at the campfire';
+  if (p.tools.spear) return 'Hold G by a spring to fish · H shop · V set trap';
   if (p.inv.berry > 0 && p.hunger < 60) return 'Press Q to eat berries';
   if (p.inv.water > 0 && p.thirst < 60) return 'Press T to drink water';
-  return 'WASD move · E gather · 1-6 craft · Space attack · P pause';
+  return 'WASD move · E gather · 1-6 craft · C cook · G fish · H shop · Space attack · P pause';
 }
 
 export function drawCraftBar(ctx, state) {

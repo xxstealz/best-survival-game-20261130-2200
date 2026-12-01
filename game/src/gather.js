@@ -6,9 +6,14 @@ import { addFloater, addLog } from './world.js';
 export function applyGatherHit(state, node) {
   const p = state.player;
   const def = CFG.NODES[node.kind];
+  const bonus = (p.upgrades.ironAxe && (node.kind === 'tree' || node.kind === 'rock' || node.kind === 'cave')) ? 1 : 0;
   for (const [item, amount] of Object.entries(def.yield)) {
-    p.inv[item] = Math.min(CFG.INVENTORY_MAX, (p.inv[item] || 0) + amount);
-    addFloater(state, node.x, node.y - 24, `+${amount} ${ITEM_NAMES[item]}`, '#ffe9a8');
+    const got = amount + ((item === 'wood' || item === 'stone') ? bonus : 0);
+    p.inv[item] = Math.min(CFG.INVENTORY_MAX, (p.inv[item] || 0) + got);
+    if (item === 'wood') state.totals.wood += got;
+    if (item === 'stone') state.totals.stone += got;
+    if (item === 'salvage') state.totals.salvage += got;
+    addFloater(state, node.x, node.y - 24, `+${got} ${ITEM_NAMES[item]}`, '#ffe9a8');
   }
   spawnChips(state, node);
   if (node.kind !== 'spring') {
@@ -17,6 +22,11 @@ export function applyGatherHit(state, node) {
       if (node.kind === 'bush') {
         node.regrowDay = state.day + CFG.NODES.bush.regrowDay;
         addLog(state, 'Bush picked clean — berries regrow tomorrow.');
+      } else if (node.kind === 'fruittree') {
+        node.regrowDay = state.day + CFG.NODES.fruittree.regrowDay;
+        addLog(state, 'Apple tree picked clean — fruit regrows tomorrow.');
+      } else if (node.kind === 'wreck') {
+        addLog(state, 'Wreck stripped bare.');
       } else {
         addLog(state, node.kind === 'tree' ? 'Tree felled.' : 'Rock broken apart.');
       }
@@ -26,7 +36,7 @@ export function applyGatherHit(state, node) {
 }
 
 function spawnChips(state, node) {
-  const colors = { tree: ['#7a5230', '#5d9b4a'], rock: ['#9aa3ad', '#6b7280'], bush: ['#d94f6a', '#4e9b4a'], grass: ['#c9d66b', '#8fae4e'], spring: ['#4fb3e8', '#bfe9ff'] };
+  const colors = { tree: ['#7a5230', '#5d9b4a'], rock: ['#9aa3ad', '#6b7280'], bush: ['#d94f6a', '#4e9b4a'], grass: ['#c9d66b', '#8fae4e'], spring: ['#4fb3e8', '#bfe9ff'], fruittree: ['#ff5a5a', '#5d9b4a'], cave: ['#8a8f96', '#5a5148'], wreck: ['#c9a86a', '#7a5230'] };
   const palette = colors[node.kind] || ['#ffffff'];
   for (let i = 0; i < 8; i++) {
     const a = state.rng.next() * Math.PI * 2;
@@ -40,10 +50,10 @@ function spawnChips(state, node) {
   }
 }
 
-// Bushes regrow at dawn.
+// Bushes and apple trees regrow at dawn.
 export function updateRegrowth(state, day) {
   for (const n of state.nodes) {
-    if (n.kind === 'bush' && n.hp <= 0 && n.regrowDay && day >= n.regrowDay) {
+    if ((n.kind === 'bush' || n.kind === 'fruittree') && n.hp <= 0 && n.regrowDay && day >= n.regrowDay) {
       n.hp = n.maxHp;
       n.regrowDay = 0;
     }

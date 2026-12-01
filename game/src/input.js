@@ -1,5 +1,7 @@
 // Keyboard + mouse: movement keys, held actions, one-shot action keys, and
 // click-to-gather. One-shot keys are consumed by the loop via takeActions().
+// Typed keys (letters, digits, backspace) queue separately for the title
+// screen's seed picker — the loop drains them with takeTyped().
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
 export const ACTION_EAT = 4;
@@ -8,6 +10,11 @@ export const ACTION_EAT_MEAT = 16;
 export const ACTION_ATTACK = 32;
 export const ACTION_MUTE = 64;
 export const ACTION_SANDBOX = 128;
+export const ACTION_COOK = 256;
+export const ACTION_SHOP = 512;
+export const ACTION_TRAP = 1024;
+export const ACTION_LOADOUT = 2048;
+export const ACTION_BANDAGE = 4096;
 
 export function createInput(canvas) {
   const keys = new Set();
@@ -15,6 +22,7 @@ export function createInput(canvas) {
   // Digits are edge-triggered (a quick tap must survive until the next
   // frame), so they queue up instead of living in the held-keys set.
   const digitQueue = [];
+  const typedQueue = [];
   let mouseX = 0;
   let mouseY = 0;
   let mouseDown = false;
@@ -25,6 +33,8 @@ export function createInput(canvas) {
     p: ACTION_PAUSE, Escape: ACTION_PAUSE,
     q: ACTION_EAT, t: ACTION_DRINK, b: ACTION_EAT_MEAT,
     m: ACTION_MUTE, f: ACTION_SANDBOX,
+    c: ACTION_COOK, h: ACTION_SHOP, v: ACTION_TRAP,
+    l: ACTION_LOADOUT, n: ACTION_BANDAGE,
   };
 
   function onKeyDown(e) {
@@ -33,7 +43,14 @@ export function createInput(canvas) {
     if (!e.repeat) {
       const a = KEY_ACTIONS[e.key] ?? KEY_ACTIONS[k];
       if (a) actions |= a;
-      if (k >= '1' && k <= '6') digitQueue.push(k);
+      if (k >= '0' && k <= '9') {
+        if (digitQueue.length < 8) digitQueue.push(k);
+        typedQueue.push(k);
+      } else if (k === 'backspace') {
+        typedQueue.push('backspace');
+      } else if (k.length === 1 && k >= 'a' && k <= 'z') {
+        typedQueue.push(k);
+      }
       keys.add(k);
       keys.add(e.key);
     }
@@ -73,6 +90,9 @@ export function createInput(canvas) {
     holdingGather() {
       return keys.has('e') || mouseDown;
     },
+    holdingFish() {
+      return keys.has('g');
+    },
     takeActions() {
       const a = actions;
       actions = 0;
@@ -82,6 +102,16 @@ export function createInput(canvas) {
       const c = clicked;
       clicked = null;
       return c;
+    },
+    takeTyped() {
+      const t = typedQueue.splice(0, typedQueue.length);
+      return t;
+    },
+    // Starting a run drains both queues: seed-picker digits typed on the
+    // title screen must never fire a craft on the first frame of play.
+    clearQueues() {
+      digitQueue.length = 0;
+      typedQueue.length = 0;
     },
     mouse() { return { x: mouseX, y: mouseY }; },
     pressedDigit() {

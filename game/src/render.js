@@ -1,8 +1,13 @@
 // Rendering: the island, its creatures and fires, day-night light, weather,
 // and the title / pause / end screens. All art is drawn code — no images.
-import { CFG } from './config.js';
+import { CFG, JOBS } from './config.js';
 import { darkness, phaseOf } from './daynight.js';
 import { totalStars } from './jobs.js';
+import { drawRabbits } from './creatures.js';
+import { drawTraps } from './traps.js';
+import { drawFishingRing } from './fish.js';
+import { lastEvents } from './events.js';
+import { honoursEarned } from './honours.js';
 
 const TILE_COLORS = {
   0: ['#6da34f', '#659a49', '#74aa55'],
@@ -41,7 +46,10 @@ export function drawWorld(ctx, state, cam) {
   drawNodes(ctx, state, cam, t);
   drawStructures(ctx, state, cam, t);
   drawEnemies(ctx, state, cam, t);
+  drawRabbits(ctx, state, cam);
+  drawTraps(ctx, state, cam);
   drawPlayer(ctx, state, cam, t);
+  drawFishingRing(ctx, state, cam);
   drawParticles(ctx, state, cam);
   drawFloaters(ctx, state, cam);
   drawLighting(ctx, state, cam, t);
@@ -178,6 +186,68 @@ function drawNodes(ctx, state, cam, t) {
         ctx.quadraticCurveTo(px + i * 7 + sway, py - 8, px + i * 7 + sway * 2, py - 16);
         ctx.stroke();
       }
+    } else if (n.kind === 'fruittree') {
+      ctx.fillStyle = '#6b4423';
+      ctx.fillRect(px - 4, py - 6, 8, 26);
+      ctx.fillStyle = '#3f7d3a';
+      ctx.beginPath();
+      ctx.arc(px, py - 22, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4e9b4a';
+      ctx.beginPath();
+      ctx.arc(px - 12, py - 30, 14, 0, Math.PI * 2);
+      ctx.arc(px + 12, py - 28, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff5a5a';
+      for (let i = 0; i < 6; i++) {
+        const a = hash2(n.id, i) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(px + Math.cos(a) * 15, py - 22 + Math.sin(a) * 12, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (n.hp < n.maxHp) drawHpPips(ctx, px, py - 52, n.hp, n.maxHp);
+    } else if (n.kind === 'cave') {
+      ctx.fillStyle = '#5a5148';
+      ctx.beginPath();
+      ctx.ellipse(px, py, 30, 24, 0, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#241f1c';
+      ctx.beginPath();
+      ctx.ellipse(px, py + 2, 18, 15, 0, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#c9a86a';
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.arc(px - 14 + i * 14, py + 14, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (n.hp < n.maxHp) drawHpPips(ctx, px, py - 32, n.hp, n.maxHp);
+    } else if (n.kind === 'wreck') {
+      ctx.fillStyle = '#7a5230';
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(-0.25);
+      ctx.fillRect(-30, -8, 60, 12);
+      ctx.fillRect(-24, -22, 8, 16);
+      ctx.restore();
+      ctx.strokeStyle = '#5d3d20';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px - 26, py - 2);
+      ctx.lineTo(px + 26, py - 2);
+      ctx.moveTo(px - 6, py - 30);
+      ctx.lineTo(px - 6, py + 4);
+      ctx.stroke();
+      ctx.fillStyle = '#e8e2d4';
+      ctx.beginPath();
+      ctx.moveTo(px - 6, py - 30);
+      ctx.lineTo(px + 12, py - 18);
+      ctx.lineTo(px - 6, py - 6);
+      ctx.closePath();
+      ctx.fill();
+      if (n.hp < n.maxHp) drawHpPips(ctx, px, py - 38, n.hp, n.maxHp);
     }
   }
 }
@@ -465,7 +535,7 @@ function drawLighting(ctx, state, cam, t) {
   lc.fillRect(0, 0, CFG.VIEW_W, CFG.VIEW_H);
   lc.globalCompositeOperation = 'destination-out';
   const holes = [];
-  holes.push({ x: state.player.x - cam.x, y: state.player.y - cam.y, r: state.player.tools.torch ? CFG.TORCH_LIGHT : CFG.PLAYER_LIGHT });
+  holes.push({ x: state.player.x - cam.x, y: state.player.y - cam.y, r: state.player.upgrades.bigTorch ? CFG.BIG_TORCH_LIGHT : (state.player.tools.torch ? CFG.TORCH_LIGHT : CFG.PLAYER_LIGHT) });
   for (const s of state.structures) {
     if (s.kind === 'campfire') holes.push({ x: s.x - cam.x, y: s.y - cam.y, r: 210 });
     if (s.kind === 'signal' && s.lit) holes.push({ x: s.x - cam.x, y: s.y - cam.y, r: 260 });
@@ -504,27 +574,36 @@ function drawLighting(ctx, state, cam, t) {
 }
 
 function drawRain(ctx, state, cam) {
+  const storm = !!state.storm;
   if (rainDrops.length === 0) {
     for (let i = 0; i < 90; i++) {
       rainDrops.push({ x: Math.random() * CFG.VIEW_W, y: Math.random() * CFG.VIEW_H, s: 420 + Math.random() * 220 });
     }
   }
+  if (storm && rainDrops.length < 170) {
+    for (let i = rainDrops.length; i < 170; i++) {
+      rainDrops.push({ x: Math.random() * CFG.VIEW_W, y: Math.random() * CFG.VIEW_H, s: 560 + Math.random() * 280 });
+    }
+  }
+  if (!storm && rainDrops.length > 90) rainDrops.length = 90;
   ctx.save();
-  ctx.strokeStyle = 'rgba(180,210,240,0.4)';
+  ctx.strokeStyle = storm ? 'rgba(180,210,240,0.6)' : 'rgba(180,210,240,0.4)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   for (const d of rainDrops) {
+    const len = storm ? 22 : 14;
     ctx.moveTo(d.x, d.y);
-    ctx.lineTo(d.x - 4, d.y + 14);
+    ctx.lineTo(d.x - 6, d.y + len);
   }
   ctx.stroke();
   ctx.restore();
 }
 
-export function updateRain(dt) {
+export function updateRain(state, dt) {
+  const speed = state.storm ? 1.4 : 1;
   for (const d of rainDrops) {
-    d.y += d.s * dt;
-    d.x -= 60 * dt;
+    d.y += d.s * speed * dt;
+    d.x -= 60 * speed * dt;
     if (d.y > CFG.VIEW_H + 20) {
       d.y = -20;
       d.x = Math.random() * (CFG.VIEW_W + 100);
@@ -566,14 +645,23 @@ export function drawScreen(ctx, state, screen, best) {
     ctx.fillStyle = '#9fe8ff';
     ctx.font = '16px system-ui, sans-serif';
     ctx.fillText('or press F for Sandbox — free play, no wolves, no dying', W / 2, 478);
+    ctx.fillStyle = '#cfe8ff';
+    ctx.font = '15px system-ui, sans-serif';
+    const seedText = state.pendingSeed !== '' ? state.pendingSeed : String(state.seed);
+    ctx.fillText(`Seed ${seedText} — type digits to change it, R for random · L loadout: ${state.loadoutIdx === 0 ? 'Hunter' : state.loadoutIdx === 1 ? 'Homesteader' : 'Signaller'}`, W / 2, 512);
     if (best > 0) {
       ctx.fillStyle = '#8fe388';
       ctx.font = '15px system-ui, sans-serif';
-      ctx.fillText(`Best so far: ${best} day${best === 1 ? '' : 's'} survived`, W / 2, 520);
+      ctx.fillText(`Best so far: ${best} day${best === 1 ? '' : 's'} survived`, W / 2, 542);
+    }
+    if (state.bestHonours > 0) {
+      ctx.fillStyle = '#ffc978';
+      ctx.font = '15px system-ui, sans-serif';
+      ctx.fillText(`Honours earned before: ${state.bestHonours} of 8`, W / 2, best > 0 ? 566 : 542);
     }
     ctx.fillStyle = '#9fb3c8';
     ctx.font = '13px system-ui, sans-serif';
-    ctx.fillText(`Seed ${state.seed} — the same seed grows the same island`, W / 2, 560);
+    ctx.fillText('16 jobs · shop · fishing · cooking · traps · rabbits · storms — the same seed grows the same island', W / 2, 606);
   } else if (screen === 'paused') {
     ctx.fillStyle = 'rgba(8, 12, 20, 0.6)';
     ctx.fillRect(0, 0, W, H);
@@ -590,32 +678,66 @@ export function drawScreen(ctx, state, screen, best) {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ff8a7a';
     ctx.font = 'bold 54px Georgia, serif';
-    ctx.fillText('THE ISLAND KEEPS YOU', W / 2, 250);
+    ctx.fillText('THE ISLAND KEEPS YOU', W / 2, 190);
+    const p = state.player;
     ctx.fillStyle = '#e8e2d4';
     ctx.font = '20px system-ui, sans-serif';
-    ctx.fillText(`You ${state.overCause || 'did not survive'} on day ${state.day}.`, W / 2, 300);
+    ctx.fillText(`You ${state.overCause || 'did not survive'} on day ${state.day}.`, W / 2, 232);
+    ctx.fillStyle = '#ffc978';
+    ctx.font = '16px system-ui, sans-serif';
+    ctx.fillText(`Health ${Math.round(p.health)} · Hunger ${Math.round(p.hunger)} · Thirst ${Math.round(p.thirst)} · Warmth ${Math.round(p.warmth)}`, W / 2, 264);
     ctx.fillStyle = '#ffe9a8';
     ctx.font = '17px system-ui, sans-serif';
-    ctx.fillText(`Jobs finished: ${totalStars(state)} stars  ·  Best: ${Math.max(best, state.day)} day${Math.max(best, state.day) === 1 ? '' : 's'}`, W / 2, 340);
+    ctx.fillText(`Jobs finished: ${totalStars(state)} of ${JOBS.length * 3} stars  ·  Best: ${Math.max(best, state.day)} day${Math.max(best, state.day) === 1 ? '' : 's'}`, W / 2, 296);
+    // Failure board: the last three things that happened.
+    const events = lastEvents(state, 3);
+    ctx.fillStyle = '#9fb3c8';
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.fillText('— WHAT HAPPENED —', W / 2, 336);
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.fillStyle = '#e8e2d4';
+    if (events.length === 0) {
+      ctx.fillText('The island gives no answers this time.', W / 2, 362);
+    } else {
+      events.forEach((ev, i) => {
+        ctx.fillText(`${ev.clock} — ${ev.text}`, W / 2, 362 + i * 24);
+      });
+    }
+    const earned = honoursEarned(state);
+    if (earned.length > 0) {
+      ctx.fillStyle = '#ffc978';
+      ctx.font = '15px system-ui, sans-serif';
+      ctx.fillText(`Honours this run: ${earned.map((h) => h.name).join(' · ')}`, W / 2, 362 + events.length * 24 + 28);
+    }
     ctx.fillStyle = '#cfe8ff';
     ctx.font = '16px system-ui, sans-serif';
-    ctx.fillText('Press SPACE to wash ashore again — same island, new luck', W / 2, 400);
+    ctx.fillText('Press SPACE to wash ashore again — same island, new luck', W / 2, 560);
   } else if (screen === 'win') {
     ctx.fillStyle = 'rgba(10, 22, 14, 0.66)';
     ctx.fillRect(0, 0, W, H);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#8fe388';
     ctx.font = 'bold 64px Georgia, serif';
-    ctx.fillText('RESCUED!', W / 2, 250);
+    ctx.fillText('RESCUED!', W / 2, 220);
     ctx.fillStyle = '#ffe9a8';
     ctx.font = '21px system-ui, sans-serif';
-    ctx.fillText('The signal fire caught the passing ship. You are going home.', W / 2, 300);
+    ctx.fillText('The signal fire caught the passing ship. You are going home.', W / 2, 268);
     ctx.fillStyle = '#e8e2d4';
     ctx.font = '18px system-ui, sans-serif';
-    ctx.fillText(`Finished on day ${state.day} with ${totalStars(state)} of 9 stars.`, W / 2, 340);
+    ctx.fillText(`Finished on day ${state.day} with ${totalStars(state)} of ${JOBS.length * 3} stars.`, W / 2, 306);
+    const earned = honoursEarned(state);
+    if (earned.length > 0) {
+      ctx.fillStyle = '#ffc978';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.fillText('— HONOURS —', W / 2, 348);
+      ctx.font = '16px system-ui, sans-serif';
+      ctx.fillStyle = '#e8e2d4';
+      const line = earned.map((h) => `${h.name} (${h.desc})`).join('  ·  ');
+      ctx.fillText(line.length > 110 ? line.slice(0, 110) + '…' : line, W / 2, 376);
+    }
     ctx.fillStyle = '#9fe8ff';
     ctx.font = '16px system-ui, sans-serif';
-    ctx.fillText('Press SPACE to play again — or F for Sandbox', W / 2, 400);
+    ctx.fillText('Press SPACE to play again — or F for Sandbox', W / 2, 440);
   }
   ctx.restore();
 }
